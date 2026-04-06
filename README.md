@@ -1,94 +1,97 @@
 # Folloze LinkedIn Engine
 
-Daily LinkedIn posts delivered to your inbox. Built on your voice. Folloze brand where it counts.
+LinkedIn drafts for the Folloze team, rooted in the same-day Folloze blog brief and adapted to each person's voice, role, and audience.
 
----
+## What changed
 
-## What this does
-
-- Generates one LinkedIn post per day, Monday through Friday
-- Delivers it to your email every morning
-- Personalizes to your role and communication style
-- Follows the 2/5 rule: 2 Folloze-branded posts per week, 3 personal brand posts
-
----
+- The Folloze blog is now the upstream source of truth for scheduled LinkedIn content.
+- The engine reads the same-day social brief from `https://www.folloze-blog.com/social-briefs/latest.json`.
+- Default cadence is `3-day` (`Mon/Wed/Fri`).
+- Users can opt in to `5-day` (`Mon-Fri`).
+- The old 20-topic calendar is gone.
+- Tracking docs now store voice, role angle, preferences, feedback log, and post history.
+- LinkedIn posts never include the blog URL.
 
 ## Requirements
 
-- ChatGPT Plus **or** Claude.ai Pro
-- Gmail connected as a connector
-- Google Docs connected as a connector
+- ChatGPT Plus or Claude.ai Pro
+- Gmail connected
+- Google Docs or Google Drive connected
 - 10 minutes for first-time setup
-
----
 
 ## Setup
 
-### Step 1 — Connect your connectors
+### 1. Create the project
 
-**ChatGPT Plus:**
-Settings → Connectors → Connect Gmail and Google Drive
+Create a new project in ChatGPT or Claude and paste in the full contents of [SYSTEM-PROMPT.md](/Users/treyharnden/Projects/folloze-linkedin-engine/SYSTEM-PROMPT.md).
 
-**Claude.ai:**
-Settings → Integrations → Add Gmail MCP and Google Docs MCP
+### 2. Run first-time setup
 
-If you don't see these options, reach out to your IT admin — both are approved for Folloze employees.
+Type:
 
-### Step 2 — Create a new Project
-
-**ChatGPT Plus:**
-Left sidebar → Projects → New Project → paste the full contents of `SYSTEM-PROMPT.md` into the project instructions field
-
-**Claude.ai:**
-Left sidebar → Projects → New Project → paste the full contents of `SYSTEM-PROMPT.md` into the project instructions field
-
-Name the project: `LinkedIn Post Engine`
-
-### Step 3 — Run setup
-
-In your new project, start a new conversation and type exactly:
-
-```
+```text
 set me up
 ```
 
-Answer the questions. Takes about 5 minutes. At the end, you'll get a Google Doc URL — save that link.
+Answer the questions. The engine will create a tracking doc for that person.
 
-### Step 4 — Schedule your daily post
+### 3. Schedule the daily run
 
-**ChatGPT Plus (recommended for daily automation):**
+Use the same scheduled prompt every weekday at `9:30 AM` local time:
 
-Go to ChatGPT → look for "Scheduled Tasks" or say to ChatGPT: "Schedule a daily task for me." Set it up with:
+```text
+Today's post. Tracking doc: [paste the tracking doc URL]
+```
 
-- Schedule: Daily, 9:00 AM your local time
-- Message: `Today's post. Tracking doc: [paste your Google Doc URL here]`
+The engine will:
 
-**Claude.ai / cron job:**
+- send `Mon/Wed/Fri` only for `3-day` users
+- send `Mon-Fri` for `5-day` users
+- skip off-cadence days automatically
 
-Claude.ai does not support scheduled tasks. You have two options:
-- Run it manually each Monday with `weekly posts. Tracking doc: [your doc URL]` to get all 5 posts for the week at once
-- Set up a cron job if you have terminal access (ask @trey.harnden for the setup script)
+## Tracking doc model
 
-### Step 5 — Done
+Each tracking doc stores:
 
-Posts land in your inbox. Copy and paste into LinkedIn.
+- profile fields
+- voice
+- role angle
+- influence / preferences
+- feedback log
+- post history
 
----
+The doc also includes automation markers that local feedback scripts use. Do not remove them.
+
+## Daily behavior
+
+On an active publish day the engine:
+
+1. reads the tracking doc
+2. fetches the same-day social brief
+3. adapts the shared theme to the user's role and preferences
+4. emails the draft
+5. appends to post history
+
+If the same-day brief is unavailable, fallback order is:
+
+1. personal fallback post
+2. customer story fallback
+
+## Feedback automation
+
+This repo also includes local scripts that can sync explicit email feedback back into the tracking doc when replies are routed through an AgentMail-monitored inbox.
+
+Files:
+
+- [scripts/process_feedback_reply.py](/Users/treyharnden/Projects/folloze-linkedin-engine/scripts/process_feedback_reply.py)
+- [scripts/agentmail_feedback_poller.py](/Users/treyharnden/Projects/folloze-linkedin-engine/scripts/agentmail_feedback_poller.py)
+- [scripts/feedback_webhook.py](/Users/treyharnden/Projects/folloze-linkedin-engine/scripts/feedback_webhook.py)
+- [docs/FEEDBACK_AUTOMATION.md](/Users/treyharnden/Projects/folloze-linkedin-engine/docs/FEEDBACK_AUTOMATION.md)
 
 ## Manual commands
 
-Open your LinkedIn Post Engine project and type any of these:
-
-| Command | What it does |
-|---------|--------------|
-| `set me up` | First-time setup wizard |
-| `today's post. Tracking doc: [URL]` | Generate and email one post |
-| `weekly posts. Tracking doc: [URL]` | Generate and email 5 posts for the week |
-| `status. Tracking doc: [URL]` | Show your calendar status |
-| `update my voice. Tracking doc: [URL]` | Redo your voice profile |
-
----
-
-## Questions
-
-Slack @trey.harnden or drop a note in the team channel.
+- `set me up`
+- `today's post. Tracking doc: [URL]`
+- `status. Tracking doc: [URL]`
+- `update my voice. Tracking doc: [URL]`
+- `update my preferences. Tracking doc: [URL]`
