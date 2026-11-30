@@ -61,20 +61,20 @@ Useful flags:
 
 ### Run the webhook receiver
 
+The poller remains the default. Use the webhook only after AgentMail has a reachable HTTPS endpoint and a signing secret. Install the webhook verifier, set the secret in the server environment, then start the receiver:
+
 ```bash
+python -m pip install -r requirements-webhook.txt
+export LINKEDIN_FEEDBACK_WEBHOOK_SECRET="<AgentMail webhook signing secret>"
 python scripts/feedback_webhook.py \
   --port 8091
 ```
 
 Endpoint:
 
-- `POST /agentmail/linkedin/feedback`
+- `POST /agentmail/linkedin/feedback` on `127.0.0.1:8091` by default. Use `--host` only behind HTTPS ingress that forwards the raw body and Svix headers and limits connections.
 
-If you have a shared secret configured for AgentMail, pass it with:
-
-```bash
-export LINKEDIN_FEEDBACK_WEBHOOK_SECRET="your-secret"
-```
+The receiver requires AgentMail's `whsec_` signing secret and verifies its Svix headers before processing. It accepts at most 256 KiB per request and 32 active requests. Duplicate `event_id` values are skipped after completion. If processing fails after a claim, or the message body is unavailable, that event stays held in `data/feedback/webhook-events.sqlite3` for manual reconciliation. Check the event log and tracking doc before deciding whether to reprocess; an uncertain Google Docs write is never repeated automatically. Run either the poller or webhook for an inbox, not both. [AgentMail's webhook reference](https://docs.agentmail.to/webhooks-overview) explains signatures, retries, and omitted bodies.
 
 ## Matching logic
 
