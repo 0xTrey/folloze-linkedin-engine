@@ -83,10 +83,10 @@ This repo also includes local scripts that can sync explicit email feedback back
 
 Files:
 
-- [scripts/process_feedback_reply.py](/Users/treyharnden/Projects/folloze-linkedin-engine/scripts/process_feedback_reply.py)
-- [scripts/agentmail_feedback_poller.py](/Users/treyharnden/Projects/folloze-linkedin-engine/scripts/agentmail_feedback_poller.py)
-- [scripts/feedback_webhook.py](/Users/treyharnden/Projects/folloze-linkedin-engine/scripts/feedback_webhook.py)
-- [docs/FEEDBACK_AUTOMATION.md](/Users/treyharnden/Projects/folloze-linkedin-engine/docs/FEEDBACK_AUTOMATION.md)
+- [scripts/process_feedback_reply.py](scripts/process_feedback_reply.py)
+- [scripts/agentmail_feedback_poller.py](scripts/agentmail_feedback_poller.py)
+- [scripts/feedback_webhook.py](scripts/feedback_webhook.py)
+- [docs/FEEDBACK_AUTOMATION.md](docs/FEEDBACK_AUTOMATION.md)
 
 ## Manual commands
 
