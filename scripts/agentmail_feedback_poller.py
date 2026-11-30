@@ -3,10 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -14,37 +12,13 @@ from typing import Any
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data" / "feedback"
 PROCESSED_IDS_PATH = DATA_DIR / "processed-ids.json"
-API_BASE = "https://api.agentmail.to"
 DEFAULT_SUBJECT_TOKEN = "[LinkedIn Draft]"
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from agentmail_message_auth import api_request, authenticated_sender, get_message  # noqa: E402
 import process_feedback_reply as processor  # noqa: E402
-
-
-def get_api_key() -> str:
-    result = subprocess.run(
-        ["security", "find-generic-password", "-s", "agentmail-api", "-w"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return result.stdout.strip()
-
-
-def api_request(path: str) -> dict[str, Any]:
-    request = urllib.request.Request(
-        f"{API_BASE}{path}",
-        headers={
-            "Authorization": f"Bearer {get_api_key()}",
-            "Accept": "application/json",
-        },
-        method="GET",
-    )
-    with urllib.request.urlopen(request) as response:
-        return json.loads(response.read().decode())
-
 
 def fetch_messages(inbox_email: str, limit: int) -> list[dict[str, Any]]:
     inbox_id = urllib.parse.quote(inbox_email, safe="")
@@ -64,6 +38,10 @@ def save_processed_ids(processed_ids: set[str]) -> None:
 
 
 def message_body_text(message: dict[str, Any]) -> str:
+    for key in ("extracted_text", "text"):
+        value = message.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
     body = message.get("body")
     if isinstance(body, dict):
         if body.get("text"):
@@ -72,7 +50,7 @@ def message_body_text(message: dict[str, Any]) -> str:
             return str(body["html"])
     if isinstance(body, str):
         return body
-    return str(message.get("preview", "") or "")
+    return ""
 
 
 def message_id(message: dict[str, Any]) -> str:
@@ -98,23 +76,38 @@ def poll_messages(
 
     for message in reversed(messages):
         current_id = message_id(message)
-        if not process_all and current_id in processed_ids:
+        current_key = f"{inbox_email}:{current_id}"
+        if not current_id or (not process_all and (current_key in processed_ids or current_id in processed_ids)):
             continue
         if not is_feedback_reply(message, subject_token):
             continue
 
+        detail = get_message(inbox_email, current_id)
+        sender = authenticated_sender(detail)
+        if not sender or not is_feedback_reply(detail, subject_token):
+            results.append({"message_id": current_id, "status": "held_sender_auth"})
+            if not dry_run:
+                processed_ids.add(current_key)
+            continue
+        feedback_text = message_body_text(detail)
+        if not feedback_text.strip():
+            results.append({"message_id": current_id, "status": "held_body_unavailable"})
+            if not dry_run:
+                processed_ids.add(current_key)
+            continue
+
         result = processor.process_feedback(
-            sender_email=str(message.get("from", "") or ""),
-            subject=str(message.get("subject", "") or ""),
-            body_text=message_body_text(message),
+            sender_email=sender,
+            subject=str(detail.get("subject", "") or ""),
+            body_text=feedback_text,
             message_id=current_id,
-            thread_id=str(message.get("thread_id", "") or ""),
-            received_at=str(message.get("createdAt", "") or ""),
+            thread_id=str(detail.get("thread_id", "") or ""),
+            received_at=str(detail.get("timestamp", "") or ""),
             dry_run=dry_run,
         )
         results.append(result)
         if not dry_run and current_id:
-            processed_ids.add(current_id)
+            processed_ids.add(current_key)
 
     if not dry_run:
         save_processed_ids(processed_ids)

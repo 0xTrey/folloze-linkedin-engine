@@ -53,6 +53,14 @@ python scripts/agentmail_feedback_poller.py \
   --inbox-email your-agentmail-inbox@domain.com
 ```
 
+The poller reads each candidate's full AgentMail message before changing a Doc.
+It requires a received message with an SPF, DKIM, or DMARC pass for the exact sender domain from
+AgentMail's `authentication_results`. Unauthenticated, spam, blocked, old
+messages without verdicts, and messages without a full text body are held for
+manual review. The subject token and `From` address alone are not proof of a
+reply. Set `AGENTMAIL_API_KEY` or provide the `agentmail-api` macOS Keychain
+item for these reads.
+
 Useful flags:
 
 - `--dry-run`
@@ -66,6 +74,7 @@ The poller remains the default. Use the webhook only after AgentMail has a reach
 ```bash
 python -m pip install -r requirements-webhook.txt
 export LINKEDIN_FEEDBACK_WEBHOOK_SECRET="<AgentMail webhook signing secret>"
+export AGENTMAIL_API_KEY="<AgentMail API key>"
 python scripts/feedback_webhook.py \
   --port 8091
 ```
@@ -74,7 +83,7 @@ Endpoint:
 
 - `POST /agentmail/linkedin/feedback` on `127.0.0.1:8091` by default. Use `--host` only behind HTTPS ingress that forwards the raw body and Svix headers and limits connections.
 
-The receiver requires AgentMail's `whsec_` signing secret and verifies its Svix headers before processing. It accepts at most 256 KiB per request and 32 active requests. Duplicate `event_id` values are skipped after completion. If processing fails after a claim, or the message body is unavailable, that event stays held in `data/feedback/webhook-events.sqlite3` for manual reconciliation. Check the event log and tracking doc before deciding whether to reprocess; an uncertain Google Docs write is never repeated automatically. Run either the poller or webhook for an inbox, not both. [AgentMail's webhook reference](https://docs.agentmail.to/webhooks-overview) explains signatures, retries, and omitted bodies.
+The receiver requires AgentMail's `whsec_` signing secret, verifies its Svix headers, then fetches the full message and checks the sender authentication verdict before processing. It accepts at most 256 KiB per request and 32 active requests. Duplicate `event_id` values are skipped after completion. If lookup, authentication, or processing fails after a claim, the event stays held in `data/feedback/webhook-events.sqlite3` for manual reconciliation. Check the event log and tracking doc before deciding whether to reprocess; an uncertain Google Docs write is never repeated automatically. Run either the poller or webhook for an inbox, not both. [AgentMail's webhook reference](https://docs.agentmail.to/webhooks-overview) explains signatures and retries; [Get Message](https://docs.agentmail.to/api-reference/inboxes/messages/get) defines the authentication verdicts.
 
 ## Matching logic
 

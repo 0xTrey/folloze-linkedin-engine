@@ -80,6 +80,7 @@ If the same-day brief is unavailable, fallback order is:
 ## Feedback automation
 
 This repo also includes local scripts that can sync explicit email feedback back into the tracking doc when replies are routed through an AgentMail-monitored inbox.
+The poller and webhook now require AgentMail's aligned sender-authentication verdict before updating a Doc; uncertain replies are held for review.
 
 Files:
 

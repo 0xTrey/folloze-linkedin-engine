@@ -7,6 +7,7 @@ import binascii
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +26,7 @@ MAX_ACTIVE_REQUESTS = 32
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from agentmail_message_auth import authenticated_sender, get_api_key, get_message, sender_address  # noqa: E402
 import process_feedback_reply as processor  # noqa: E402
 
 
@@ -43,7 +45,7 @@ def extract_message(payload: Any) -> tuple[str, dict[str, Any]]:
 
 
 def body_text(message: dict[str, Any]) -> str:
-    for key in ("extracted_text", "text", "preview"):
+    for key in ("extracted_text", "text"):
         value = message.get(key)
         if isinstance(value, str) and value.strip():
             return value
@@ -51,13 +53,22 @@ def body_text(message: dict[str, Any]) -> str:
 
 
 def sender_email(message: dict[str, Any]) -> str | None:
+    candidates: list[str] = []
     sender = message.get("from")
-    if isinstance(sender, str) and sender.strip():
-        return sender
+    if sender is not None:
+        parsed = sender_address(sender)
+        if not parsed:
+            return None
+        candidates.append(parsed)
     senders = message.get("from_")
-    if isinstance(senders, list) and len(senders) == 1 and isinstance(senders[0], str) and senders[0].strip():
-        return senders[0]
-    return None
+    if senders is not None:
+        if not isinstance(senders, list) or len(senders) != 1:
+            return None
+        parsed = sender_address(senders[0])
+        if not parsed:
+            return None
+        candidates.append(parsed)
+    return candidates[0] if candidates and len(set(candidates)) == 1 else None
 
 
 def event_state(event_id: str, db_path: Path) -> str | None:
@@ -184,7 +195,8 @@ class FeedbackWebhookHandler(BaseHTTPRequestHandler):
 
         event_id = payload.get("event_id")
         message_id = message.get("message_id")
-        if not isinstance(event_id, str) or not event_id or not isinstance(message_id, str) or not message_id:
+        inbox_id = message.get("inbox_id")
+        if not isinstance(event_id, str) or not event_id or not isinstance(message_id, str) or not message_id or not isinstance(inbox_id, str) or not inbox_id:
             self.send_error(400, "Event identifiers are required")
             return
         sender = sender_email(message)
@@ -205,24 +217,31 @@ class FeedbackWebhookHandler(BaseHTTPRequestHandler):
             self.send_error(503, "Event is held for review")
             return
 
-        feedback_text = body_text(message)
-        has_inline_body = any(
-            isinstance(message.get(key), str) and message[key].strip()
-            for key in ("extracted_text", "text")
-        )
-        if not feedback_text.strip() or (message.get("body_url") and not has_inline_body):
+        try:
+            detail = get_message(inbox_id, message_id)
+            verified_sender = authenticated_sender(detail)
+        except Exception as exc:
+            print(f"Webhook event {event_id} held: message lookup {type(exc).__name__}", file=sys.stderr)
+            self.send_error(503, "Event is held for review")
+            return
+        if detail.get("inbox_id") != inbox_id or verified_sender != sender or detail.get("subject") != subject:
+            print(f"Webhook event {event_id} held: sender authentication unavailable", file=sys.stderr)
+            self.send_error(503, "Event is held for review")
+            return
+        feedback_text = body_text(detail)
+        if not feedback_text.strip():
             print(f"Webhook event {event_id} held: body unavailable", file=sys.stderr)
             self.send_error(503, "Event is held for review")
             return
 
         try:
             processor.process_feedback(
-                sender_email=sender,
-                subject=subject,
+                sender_email=verified_sender,
+                subject=str(detail.get("subject", "") or ""),
                 body_text=feedback_text,
                 message_id=message_id,
-                thread_id=str(message.get("thread_id", "") or ""),
-                received_at=str(message.get("timestamp", "") or ""),
+                thread_id=str(detail.get("thread_id", "") or ""),
+                received_at=str(detail.get("timestamp", "") or ""),
                 dry_run=False,
             )
             mark_processed(event_id, self.event_db_path)
@@ -265,6 +284,10 @@ def main() -> None:
         Webhook(secret)
     except (binascii.Error, ValueError, TypeError):
         parser.error("LINKEDIN_FEEDBACK_WEBHOOK_SECRET is invalid")
+    try:
+        get_api_key()
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        parser.error("AGENTMAIL_API_KEY or the local agentmail-api Keychain item is required")
 
     FeedbackWebhookHandler.subject_token = args.subject_token
     FeedbackWebhookHandler.webhook_secret = secret
