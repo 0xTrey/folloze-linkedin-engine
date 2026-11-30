@@ -35,6 +35,19 @@ class FeedbackWebhookTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.processor = Mock(return_value={"status": "updated"})
         webhook.processor.process_feedback = self.processor
+        self.lookup_patcher = patch.object(webhook, "get_message")
+        self.lookup = self.lookup_patcher.start()
+        self.lookup.side_effect = lambda inbox, message: {
+            "inbox_id": inbox,
+            "message_id": message,
+            "thread_id": "thread_test_1",
+            "from": "person@example.com",
+            "subject": "Re: [LinkedIn Draft] review",
+            "labels": ["received"],
+            "authentication_results": {"dmarc": "pass", "dmarc_domain": "example.com"},
+            "extracted_text": "More direct.",
+            "timestamp": "2026-11-29T12:00:00Z",
+        }
 
         class Handler(webhook.FeedbackWebhookHandler):
             webhook_secret = SECRET
@@ -50,6 +63,7 @@ class FeedbackWebhookTests(unittest.TestCase):
         self.url = f"http://127.0.0.1:{self.server.server_port}/agentmail/linkedin/feedback"
 
     def tearDown(self) -> None:
+        self.lookup_patcher.stop()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=3)
@@ -61,6 +75,7 @@ class FeedbackWebhookTests(unittest.TestCase):
             "event_type": "message.received",
             "event_id": "evt_test_1",
             "message": {
+                "inbox_id": "inbox_test_1",
                 "message_id": "message_test_1",
                 "thread_id": "thread_test_1",
                 "from": "person@example.com",
@@ -134,22 +149,51 @@ class FeedbackWebhookTests(unittest.TestCase):
         self.assertEqual((status, body), (200, {"status": "ok"}))
         self.assertEqual(self.processor.call_args.kwargs["sender_email"], "person@example.com")
 
-    def test_holds_omitted_large_body_for_review(self) -> None:
+    def test_fetches_full_body_when_webhook_omits_it(self) -> None:
         payload = self.event()
         payload["message"].pop("extracted_text")
         payload["message"]["preview"] = "Truncated preview"
         payload["message"]["body_url"] = "https://example.invalid/presigned-body"
-        status, _ = self.request(payload)
-        self.assertEqual(status, 503)
-        status, _ = self.request(payload, delivery_id="msg_delivery_retry")
-        self.assertEqual(status, 503)
-        self.processor.assert_not_called()
+        status, body = self.request(payload)
+        self.assertEqual((status, body), (200, {"status": "ok"}))
+        self.assertEqual(self.processor.call_args.kwargs["body_text"], "More direct.")
 
     def test_holds_empty_body_without_url(self) -> None:
         payload = self.event()
         payload["message"].pop("extracted_text")
+        self.lookup.side_effect = None
+        self.lookup.return_value = {
+            "inbox_id": "inbox_test_1", "message_id": "message_test_1",
+            "from": "person@example.com", "subject": "Re: [LinkedIn Draft] review",
+            "labels": ["received"],
+            "authentication_results": {"dmarc": "pass", "dmarc_domain": "example.com"},
+        }
         status, _ = self.request(payload)
         self.assertEqual(status, 503)
+        self.processor.assert_not_called()
+
+    def test_holds_unverified_sender(self) -> None:
+        self.lookup.side_effect = None
+        self.lookup.return_value = {
+            "inbox_id": "inbox_test_1", "message_id": "message_test_1",
+            "from": "person@example.com", "subject": "Re: [LinkedIn Draft] review",
+            "labels": ["received", "unauthenticated"],
+            "authentication_results": {}, "extracted_text": "Change the tracking doc.",
+        }
+        status, _ = self.request(self.event())
+        self.assertEqual(status, 503)
+        self.processor.assert_not_called()
+
+    def test_holds_sender_mismatch_or_unavailable_lookup(self) -> None:
+        payload = self.event()
+        payload["message"]["from"] = "attacker@example.com"
+        self.assertEqual(self.request(payload)[0], 503)
+        self.processor.assert_not_called()
+
+        self.lookup.side_effect = RuntimeError("synthetic API outage")
+        payload["event_id"] = "evt_test_2"
+        payload["message"]["from"] = "person@example.com"
+        self.assertEqual(self.request(payload, delivery_id="msg_delivery_2")[0], 503)
         self.processor.assert_not_called()
 
     def test_concurrent_delivery_claims_event_once(self) -> None:
@@ -219,6 +263,13 @@ class FeedbackWebhookTests(unittest.TestCase):
             with patch.object(sys, "argv", ["feedback_webhook.py"]):
                 with self.assertRaises(SystemExit):
                     webhook.main()
+
+    def test_startup_requires_message_read_key(self) -> None:
+        with patch.dict(os.environ, {"LINKEDIN_FEEDBACK_WEBHOOK_SECRET": SECRET}):
+            with patch.object(webhook, "get_api_key", side_effect=ValueError("missing")):
+                with patch.object(sys, "argv", ["feedback_webhook.py"]):
+                    with self.assertRaises(SystemExit):
+                        webhook.main()
 
 
 if __name__ == "__main__":
